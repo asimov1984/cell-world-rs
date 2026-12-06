@@ -9,6 +9,7 @@ use bevy::{
     prelude::*,
     input::mouse::{AccumulatedMouseScroll, MouseMotion},
     reflect::TypePath,
+    asset::AssetMut,
     render::mesh::{
         Indices, 
         PrimitiveTopology
@@ -91,11 +92,14 @@ impl Material2d for CustomGridMaterial {
 
 fn setup(
     mut commands: Commands,
+    mut time: ResMut<Time<Virtual>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<CustomGridMaterial>>,
     mut color_materials: ResMut<Assets<ColorMaterial>>,
     mut state: ResMut<SimulationState>,
 ) {
+    time.pause();
+    
     commands.spawn((Camera2d::default(), MainSimulationCamera));
 
     commands.spawn((
@@ -109,22 +113,29 @@ fn setup(
         Visibility::default(),
     ));
 
-    // 3. Spawn Unified Cell Render Canvas (Purely Component Driven)
-    let empty_mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
-    commands.spawn((
-        CellsMeshMarker,
-        Mesh2d(meshes.add(empty_mesh)),
-        MeshMaterial2d(color_materials.add(ColorMaterial::from(Color::Srgba(Srgba::GREEN)))),
-        Transform::default(),
-        Visibility::default(),
-    ));
-
     // let r_pi = [(0,0), (0,1), (0,2), (1,2), (2,2), (2,1), (2,0)];
     // let rpimento = [(1,0), (2,0), (0,1), (1,1), (1,2)];
     // let rabbits = [(0, 1),(0, 0),(1, 0),(2, 0),(1, -1),(4, 1),(5, 1),(6, 1),(5, 0),];
     let glider = [(1,0), (2,0), (3,0), (3,1), (2,2)];
     state.life = enliven(&glider);
     state.cells = points(&state.life);
+
+    let empty_mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
+    let cells_mesh = Mesh2d(meshes.add(empty_mesh));
+
+    meshes.get_mut(&cells_mesh.0)
+          .map_or_default(|mesh| {
+              cells_to_mesh(&state.cells, mesh);
+          });
+
+    // 3. Spawn Unified Cell Render Canvas (Purely Component Driven)
+    commands.spawn((
+        CellsMeshMarker,
+        cells_mesh,
+        MeshMaterial2d(color_materials.add(ColorMaterial::from(Color::Srgba(Srgba::GREEN)))),
+        Transform::default(),
+        Visibility::default(),
+    ));
 }
 
 fn evaluate_hashlife_generation(
@@ -156,39 +167,9 @@ fn sync_hashlife_cells_mesh(
     mesh_query.single()
               .ok()
               .and_then(|mesh| meshes.get_mut(&mesh.0))
-              .map_or_default(|mut mesh| {
-                  let cell_count = state.cells.len();
-                  
-                  let mut positions: Vec<[f32; 3]> = Vec::with_capacity(cell_count * 4);
-                  let mut indices: Vec<u32> = Vec::with_capacity(cell_count * 6);
-                  
-                  let half_size = (GRID_CELL_SIZE - 2.0) / 2.0;
-
-                  state.cells
-                       .iter()
-                       .enumerate()
-                       .for_each(|(i, &(x, y))| {
-                            let cx = x as f32 * GRID_CELL_SIZE;
-                            let cy = y as f32 * GRID_CELL_SIZE;
-                            let cz = 1.0; 
-                
-                            positions.push([cx - half_size, cy - half_size, cz]); // Bottom-Left
-                            positions.push([cx + half_size, cy - half_size, cz]); // Bottom-Right
-                            positions.push([cx + half_size, cy + half_size, cz]); // Top-Right
-                            positions.push([cx - half_size, cy + half_size, cz]); // Top-Left
-                
-                            let base = (i * 4) as u32;
-                            indices.push(base);     
-                            indices.push(base + 1);
-                            indices.push(base + 2);
-                            indices.push(base);     
-                            indices.push(base + 2);
-                            indices.push(base + 3);
-                       }); 
-          
-                  mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-                  mesh.insert_indices(Indices::U32(indices));
-              })
+              .map_or_default(|mesh| {
+                  cells_to_mesh(&state.cells, mesh);
+              });
 }
 
 fn control_camera(
@@ -228,4 +209,39 @@ fn toggle_pause(
             time.pause();
         }
     }
+}
+
+fn cells_to_mesh(cells: &Vec<(isize, isize)>,
+                 mut mesh: AssetMut<'_, Mesh>)
+{                  
+    let cell_count = cells.len();
+    
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(cell_count * 4);
+    let mut indices: Vec<u32> = Vec::with_capacity(cell_count * 6);
+    
+    let half_size = (GRID_CELL_SIZE - 2.0) / 2.0;
+
+    cells.iter()
+        .enumerate()
+        .for_each(|(i, &(x, y))| {
+            let cx = x as f32 * GRID_CELL_SIZE;
+            let cy = y as f32 * GRID_CELL_SIZE;
+            let cz = 1.0; 
+
+            positions.push([cx - half_size, cy - half_size, cz]); // Bottom-Left
+            positions.push([cx + half_size, cy - half_size, cz]); // Bottom-Right
+            positions.push([cx + half_size, cy + half_size, cz]); // Top-Right
+            positions.push([cx - half_size, cy + half_size, cz]); // Top-Left
+
+            let base = (i * 4) as u32;
+            indices.push(base);     
+            indices.push(base + 1);
+            indices.push(base + 2);
+            indices.push(base);     
+            indices.push(base + 2);
+            indices.push(base + 3);
+        }); 
+
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_indices(Indices::U32(indices));
 }
