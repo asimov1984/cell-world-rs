@@ -40,7 +40,11 @@ pub fn run_app() {
         ))
         .add_systems(Startup, setup)
         .add_systems(FixedUpdate, evaluate_hashlife_generation)
-        .add_systems(Update, (sync_hashlife_cells_mesh, control_camera))
+        .add_systems(Update, (
+            sync_hashlife_cells_mesh, 
+            control_camera, 
+            toggle_pause
+        ))
         .run();
 }
 
@@ -124,10 +128,14 @@ fn setup(
 }
 
 fn evaluate_hashlife_generation(
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
     mut timer: ResMut<GenerationTimer>,
     mut state: ResMut<SimulationState>,
 ) {
+    if  time.is_paused() {
+        return;
+    }
+
     if timer.0.tick(time.delta()).just_finished() {
         state.life = run(0, &state.life);
         state.cells.clear();
@@ -147,7 +155,7 @@ fn sync_hashlife_cells_mesh(
 
     mesh_query.single()
               .ok()
-              .and_then(|mesh_handle| meshes.get_mut(&mesh_handle.0))
+              .and_then(|mesh| meshes.get_mut(&mesh.0))
               .map_or_default(|mut mesh| {
                   let cell_count = state.cells.len();
                   
@@ -205,6 +213,19 @@ fn control_camera(
                 transform.translation.x -= event.delta.x * ortho.scale;
                 transform.translation.y += event.delta.y * ortho.scale;
             }
+        }
+    }
+}
+
+fn toggle_pause(
+    keyboard_input: Res<ButtonInput<KeyCode>>, 
+    mut time: ResMut<Time<Virtual>>
+) {
+    if keyboard_input.just_pressed(KeyCode::Space) {
+        if time.is_paused() {
+            time.unpause();
+        } else {
+            time.pause();
         }
     }
 }
