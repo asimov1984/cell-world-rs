@@ -1,131 +1,210 @@
-use crate::cell_life;
+use crate::cell_life::{
+    Life,
+    enliven,
+    points,
+    run
+};
 
-use bevy::prelude::*;
-use bevy::time::common_conditions::on_timer;
+use bevy::{
+    prelude::*,
+    input::mouse::{AccumulatedMouseScroll, MouseMotion},
+    reflect::TypePath,
+    render::mesh::{
+        Indices, 
+        PrimitiveTopology
+    },
+    render::render_resource::{
+        AsBindGroup,
+    },
+    shader::ShaderRef,
+    mesh::Mesh2d,
+    sprite_render::{
+        AlphaMode2d,
+        Material2d, 
+        Material2dPlugin, 
+        MeshMaterial2d
+    },
+};
+
 use std::time::Duration;
-use bevy::window::WindowResolution;
-use cell_life::{Life, run, enliven, points};
-use std::collections::HashSet;
 
-const GRID_WIDTH: usize = 128;
-const GRID_HEIGHT: usize = 72;
-const CELL_SIZE: f32 = 5.0;
-const CELL_SPACING: f32 = 1.0;
-
-const COLOR_ALIVE: Color = Color::srgb(0.1, 0.8, 0.4);
-const COLOR_DEAD: Color = Color::srgb(0.15, 0.15, 0.15);
-const COLOR_BG: Color = Color::srgb(0.05, 0.05, 0.05);
-
+const GRID_CELL_SIZE: f32 = 32.0; 
 
 pub fn run_app() {
     App::new()
-        .insert_resource(ClearColor(COLOR_BG))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Game of Life - Bevy 0.20.0".into(),
-                resolution: WindowResolution::new(
-                    ((GRID_WIDTH as f32 * (CELL_SIZE + CELL_SPACING)) + CELL_SPACING) as u32,
-                    ((GRID_HEIGHT as f32 * (CELL_SIZE + CELL_SPACING)) + CELL_SPACING) as u32,
-                ),
-                ..default()
-            }),
-            ..default()
-        }))
-        .init_resource::<LifeState>()
+        .init_resource::<SimulationState>()
+        .init_resource::<GenerationTimer>()        
+        .add_plugins((
+            DefaultPlugins,
+            Material2dPlugin::<CustomGridMaterial>::default(),
+        ))
         .add_systems(Startup, setup)
-        .add_systems(
-            Update,
-            game_of_life_step.run_if(on_timer(Duration::from_millis(100))),
-        )
+        .add_systems(FixedUpdate, evaluate_hashlife_generation)
+        .add_systems(Update, (sync_hashlife_cells_mesh, control_camera))
         .run();
 }
 
 
+#[derive(Resource, Default)]
+pub struct SimulationState {
+    pub life: Life,
+    pub cells: Vec<(isize, isize)>,
+}
+
 #[derive(Resource)]
-struct LifeState {
-    life: Life,
+pub struct GenerationTimer(pub Timer);
+impl Default for GenerationTimer {
+    fn default() -> Self {
+        Self(Timer::new(Duration::from_secs_f32(0.1), TimerMode::Repeating))
+    }
 }
 
 #[derive(Component)]
-struct CellComponent {
-    x: usize,
-    y: usize,
+pub struct CellsMeshMarker;
+
+#[derive(Component)]
+pub struct MainSimulationCamera;
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct CustomGridMaterial {
+    #[uniform(0)]
+    pub grid_scale: f32,
+    #[uniform(0)]
+    pub line_thickness: f32,
+    #[uniform(0)]
+    pub grid_color: LinearRgba,
 }
 
+impl Material2d for CustomGridMaterial {
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
 
-impl Default for LifeState {
-    fn default() -> Self {
-        // let rabbits = [(0, 1),(0, 0),(1, 0),(2, 0),(1, -1),(4, 1),(5, 1),(6, 1),(5, 0),];
-        // let glider = [(1,0), (2,0), (3,0), (3,1), (2,2)];
-        let r_pi = [(0,0), (0,1), (0,2), (1,2), (2,2), (2,1), (2,0)];
-        // let rpimento = [(1,0), (2,0), (0,1), (1,1), (1,2)];
-
-        Self {
-            life: enliven(&r_pi)
-        }
+    fn fragment_shader() -> ShaderRef {
+        "shaders/infinite_grid_2d.wesl".into()
     }
 }
 
-fn setup(mut commands: Commands, state: Res<LifeState>) {
-    commands.spawn(Camera2d);
-
-    let live_cells = points(&state.life)
-        .into_iter()
-        .collect::<HashSet<_>>();
-    let half_width = (GRID_WIDTH / 2) as isize;
-    let half_height = (GRID_HEIGHT / 2) as isize;
-
-    let x_offset = -((GRID_WIDTH as f32 * (CELL_SIZE + CELL_SPACING)) / 2.0)
-        + (CELL_SIZE as f32 / 2.0)
-        + CELL_SPACING as f32;
-    let y_offset = -((GRID_HEIGHT as f32 * (CELL_SIZE + CELL_SPACING)) / 2.0)
-        + (CELL_SIZE as f32 / 2.0)
-        + CELL_SPACING as f32;
-
-    for y in 0..GRID_HEIGHT {
-        for x in 0..GRID_WIDTH {
-            let pos_x = x_offset + x as f32 * (CELL_SIZE + CELL_SPACING);
-            let pos_y = y_offset + y as f32 * (CELL_SIZE + CELL_SPACING);
-            let point = (x as isize - half_width, y as isize - half_height);
-
-            commands.spawn((
-                Sprite {
-                    color: if live_cells.contains(&point) {
-                        COLOR_ALIVE
-                    } else {
-                        COLOR_DEAD
-                    },
-                    custom_size: Some(Vec2::new(CELL_SIZE as f32, CELL_SIZE as f32)),
-                    ..default()
-                },
-                Transform::from_xyz(pos_x, pos_y, 0.0),
-                CellComponent { x, y },
-            ));
-        }
-    }
-}
-
-fn game_of_life_step(
-    mut state: ResMut<LifeState>,
-    mut query: Query<(&CellComponent, &mut Sprite)>,
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<CustomGridMaterial>>,
+    mut color_materials: ResMut<Assets<ColorMaterial>>,
+    mut state: ResMut<SimulationState>,
 ) {
-    state.life = run(0, &state.life);
+    commands.spawn((Camera2d::default(), MainSimulationCamera));
 
-    let points = points(&state.life);
+    commands.spawn((
+        Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
+        MeshMaterial2d(materials.add(CustomGridMaterial {
+            grid_scale: GRID_CELL_SIZE,
+            line_thickness: 0.2,
+            grid_color: LinearRgba::BLACK,
+        })),
+        Transform::from_scale(Vec3::splat(100_000.0)),
+        Visibility::default(),
+    ));
 
-    let live_cells = points.into_iter().collect::<HashSet<_>>();
-    let half_width = (GRID_WIDTH / 2) as isize;
-    let half_height = (GRID_HEIGHT / 2) as isize;
+    // 3. Spawn Unified Cell Render Canvas (Purely Component Driven)
+    let empty_mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
+    commands.spawn((
+        CellsMeshMarker,
+        Mesh2d(meshes.add(empty_mesh)),
+        MeshMaterial2d(color_materials.add(ColorMaterial::from(Color::Srgba(Srgba::GREEN)))),
+        Transform::default(),
+        Visibility::default(),
+    ));
 
-    for (cell, mut sprite) in query.iter_mut() {
-        let point = (
-            cell.x as isize - half_width,
-            cell.y as isize - half_height,
-        );
-        sprite.color = if live_cells.contains(&point) {
-            COLOR_ALIVE
-        } else {
-            COLOR_DEAD
-        };
+    // let r_pi = [(0,0), (0,1), (0,2), (1,2), (2,2), (2,1), (2,0)];
+    // let rpimento = [(1,0), (2,0), (0,1), (1,1), (1,2)];
+    // let rabbits = [(0, 1),(0, 0),(1, 0),(2, 0),(1, -1),(4, 1),(5, 1),(6, 1),(5, 0),];
+    let glider = [(1,0), (2,0), (3,0), (3,1), (2,2)];
+    state.life = enliven(&glider);
+    state.cells = points(&state.life);
+}
+
+fn evaluate_hashlife_generation(
+    time: Res<Time>,
+    mut timer: ResMut<GenerationTimer>,
+    mut state: ResMut<SimulationState>,
+) {
+    if timer.0.tick(time.delta()).just_finished() {
+        state.life = run(0, &state.life);
+        state.cells.clear();
+        state.cells = points(&state.life);
+        state.as_mut();
+    }
+}
+
+fn sync_hashlife_cells_mesh(
+    state: Res<SimulationState>,
+    mesh_query: Query<&Mesh2d, With<CellsMeshMarker>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    if !state.is_changed() {
+        return;
+    }
+
+    mesh_query.single()
+              .ok()
+              .and_then(|mesh_handle| meshes.get_mut(&mesh_handle.0))
+              .map_or_default(|mut mesh| {
+                  let cell_count = state.cells.len();
+                  
+                  let mut positions: Vec<[f32; 3]> = Vec::with_capacity(cell_count * 4);
+                  let mut indices: Vec<u32> = Vec::with_capacity(cell_count * 6);
+                  
+                  let half_size = (GRID_CELL_SIZE - 2.0) / 2.0;
+
+                  state.cells
+                       .iter()
+                       .enumerate()
+                       .for_each(|(i, &(x, y))| {
+                            let cx = x as f32 * GRID_CELL_SIZE;
+                            let cy = y as f32 * GRID_CELL_SIZE;
+                            let cz = 1.0; 
+                
+                            positions.push([cx - half_size, cy - half_size, cz]); // Bottom-Left
+                            positions.push([cx + half_size, cy - half_size, cz]); // Bottom-Right
+                            positions.push([cx + half_size, cy + half_size, cz]); // Top-Right
+                            positions.push([cx - half_size, cy + half_size, cz]); // Top-Left
+                
+                            let base = (i * 4) as u32;
+                            indices.push(base);     
+                            indices.push(base + 1);
+                            indices.push(base + 2);
+                            indices.push(base);     
+                            indices.push(base + 2);
+                            indices.push(base + 3);
+                       }); 
+          
+                  mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+                  mesh.insert_indices(Indices::U32(indices));
+              })
+}
+
+fn control_camera(
+    accumulated_scroll: Res<AccumulatedMouseScroll>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mut mouse_motion: MessageReader<MouseMotion>,
+    mut camera_query: Query<(&mut Transform, &mut Projection), With<MainSimulationCamera>>,
+) {
+    let Ok((mut transform, mut projection)) = camera_query.single_mut() else { return; };
+
+    // Safely extract the inner OrthographicProjection variants from the enum wrapper
+    if let Projection::Orthographic(ref mut ortho) = *projection {
+        // Handle Zoom
+        if accumulated_scroll.delta.y != 0.0 {
+            let factor = if accumulated_scroll.delta.y > 0.0 { 0.85 } else { 1.15 };
+            ortho.scale = (ortho.scale * factor).clamp(0.1, 10.0);
+        }
+
+        // Handle Pan via Middle Mouse Drag
+        if mouse_buttons.pressed(MouseButton::Middle) {
+            for event in mouse_motion.read() {
+                transform.translation.x -= event.delta.x * ortho.scale;
+                transform.translation.y += event.delta.y * ortho.scale;
+            }
+        }
     }
 }

@@ -9,7 +9,7 @@ pub struct Mem {
     pub indices: HashMap<ZNode, isize>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Life {
     pub size: isize,
     pub origin: (isize, isize),
