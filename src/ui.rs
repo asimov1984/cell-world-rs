@@ -41,7 +41,7 @@ pub fn run_app() {
             Material2dPlugin::<CustomGridMaterial>::default(),
         ))
         .add_systems(Startup, setup)
-        .add_systems(FixedUpdate, evaluate_hashlife_generation)
+        .add_systems(FixedUpdate, evaluate_hashlife_generation.run_if(simulation_is_running))
         .add_systems(Update, (
             process_draw_cells,
             sync_hashlife_cells_mesh,
@@ -145,16 +145,16 @@ fn evaluate_hashlife_generation(
     mut timer: ResMut<GenerationTimer>,
     mut state: ResMut<SimulationState>,
 ) {
-    if  time.is_paused() {
-        return;
-    }
-
     if timer.0.tick(time.delta()).just_finished() {
         state.life = run(0, &state.life);
         state.cells.clear();
         state.cells = points(&state.life);
         state.as_mut();
     }
+}
+
+fn simulation_is_running(time: Res<Time<Virtual>>) -> bool {
+    !time.is_paused()
 }
 
 fn sync_hashlife_cells_mesh(
