@@ -7,7 +7,13 @@ use crate::cell_life::{
 
 use bevy::{
     prelude::*,
-    input::mouse::{AccumulatedMouseScroll, MouseMotion},
+    input::{
+        mouse::{
+            AccumulatedMouseScroll, 
+            MouseMotion
+        },
+        common_conditions::input_just_pressed
+    },
     reflect::TypePath,
     asset::AssetMut,
     shader::ShaderRef,
@@ -46,7 +52,7 @@ pub fn run_app() {
             process_draw_cells,
             sync_hashlife_cells_mesh,
             control_camera, 
-            toggle_pause
+            toggle_pause.run_if(input_just_pressed(KeyCode::Space))
         ))
         .run();
 }
@@ -200,16 +206,11 @@ fn control_camera(
     }
 }
 
-fn toggle_pause(
-    keyboard_input: Res<ButtonInput<KeyCode>>, 
-    mut time: ResMut<Time<Virtual>>
-) {
-    if keyboard_input.just_pressed(KeyCode::Space) {
-        if time.is_paused() {
-            time.unpause();
-        } else {
-            time.pause();
-        }
+fn toggle_pause(mut time: ResMut<Time<Virtual>>) {
+    if time.is_paused() {
+        time.unpause();
+    } else {
+        time.pause();
     }
 }
 
