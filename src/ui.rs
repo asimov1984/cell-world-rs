@@ -18,10 +18,9 @@ use bevy::{
     asset::AssetMut,
     shader::ShaderRef,
     mesh::Mesh2d,
-    window::PrimaryWindow,
     render::mesh::{
-        Indices, 
-        PrimitiveTopology
+        Indices,
+        PrimitiveTopology,
     },
     render::render_resource::{
         AsBindGroup,
@@ -34,9 +33,11 @@ use bevy::{
     },
 };
 
+use crate::drawer;
+
 use std::time::Duration;
 
-const GRID_CELL_SIZE: f32 = 32.0; 
+pub(crate) const GRID_CELL_SIZE: f32 = 32.0;
 
 pub fn run_app() {
     App::new()
@@ -55,7 +56,7 @@ pub fn run_app() {
         .add_systems(
             Update, 
             (
-                process_draw_cells.run_if(in_state(GameState::Edit)),
+                drawer::process_draw_cells.run_if(in_state(GameState::Edit)),
                 sync_hashlife_cells_mesh,
                 control_camera, 
                 toggle_simulation.run_if(input_just_pressed(KeyCode::Space))
@@ -188,6 +189,39 @@ fn sync_hashlife_cells_mesh(
               });
 }
 
+fn cells_to_mesh(cells: &[(isize, isize)], mut mesh: AssetMut<'_, Mesh>) {
+    let cell_count = cells.len();
+
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(cell_count * 4);
+    let mut indices: Vec<u32> = Vec::with_capacity(cell_count * 6);
+
+    let half_size = (GRID_CELL_SIZE - 2.0) / 2.0;
+
+    cells.iter()
+        .enumerate()
+        .for_each(|(i, &(x, y))| {
+            let cx = x as f32 * GRID_CELL_SIZE;
+            let cy = y as f32 * GRID_CELL_SIZE;
+            let cz = 1.0;
+
+            positions.push([cx - half_size, cy - half_size, cz]);
+            positions.push([cx + half_size, cy - half_size, cz]);
+            positions.push([cx + half_size, cy + half_size, cz]);
+            positions.push([cx - half_size, cy + half_size, cz]);
+
+            let base = (i * 4) as u32;
+            indices.push(base);
+            indices.push(base + 1);
+            indices.push(base + 2);
+            indices.push(base);
+            indices.push(base + 2);
+            indices.push(base + 3);
+        });
+
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_indices(Indices::U32(indices));
+}
+
 fn control_camera(
     accumulated_scroll: Res<AccumulatedMouseScroll>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
@@ -223,143 +257,3 @@ fn toggle_simulation(
         GameState::Simulation => GameState::Edit,
     });
 }
-
-fn cells_to_mesh(cells: &Vec<(isize, isize)>,
-                 mut mesh: AssetMut<'_, Mesh>)
-{                  
-    let cell_count = cells.len();
-    
-    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(cell_count * 4);
-    let mut indices: Vec<u32> = Vec::with_capacity(cell_count * 6);
-    
-    let half_size = (GRID_CELL_SIZE - 2.0) / 2.0;
-
-    cells.iter()
-        .enumerate()
-        .for_each(|(i, &(x, y))| {
-            let cx = x as f32 * GRID_CELL_SIZE;
-            let cy = y as f32 * GRID_CELL_SIZE;
-            let cz = 1.0; 
-
-            positions.push([cx - half_size, cy - half_size, cz]); // Bottom-Left
-            positions.push([cx + half_size, cy - half_size, cz]); // Bottom-Right
-            positions.push([cx + half_size, cy + half_size, cz]); // Top-Right
-            positions.push([cx - half_size, cy + half_size, cz]); // Top-Left
-
-            let base = (i * 4) as u32;
-            indices.push(base);     
-            indices.push(base + 1);
-            indices.push(base + 2);
-            indices.push(base);     
-            indices.push(base + 2);
-            indices.push(base + 3);
-        }); 
-
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_indices(Indices::U32(indices));
-}
-
-
-fn process_draw_cells(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
-    mut world: ResMut<WorldData>,
-    mut last_stroke_cell: Local<Option<(bool, (isize, isize))>>,
-) {
-    let Some(cell) = grid_cell_at_cursor(&windows, &camera_query) else { return; };
-
-    let paint = mouse_buttons.pressed(MouseButton::Left)
-        .then_some(true)
-        .or_else(|| mouse_buttons.pressed(MouseButton::Right)
-        .then_some(false));
-
-    let Some(paint) = paint else {
-        *last_stroke_cell = None;
-        return;
-    };
-
-    let start = last_stroke_cell.map_or(cell, |(last_paint, previous_cell)| {
-        if last_paint == paint {
-            previous_cell
-        } else {
-            cell
-        }
-    });
-
-    if draw_cells(&mut world.cells, paint, start, cell) {
-        world.life = enliven(&world.cells);
-    }
-    *last_stroke_cell = Some((paint, cell));
-}
-
-fn grid_cell_at_cursor(
-    windows: &Query<&Window, With<PrimaryWindow>>,
-    camera_query: &Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
-) -> Option<(isize, isize)> {
-    let window = windows.single().ok()?;
-    let cursor = window.cursor_position()?;
-    let (camera, camera_transform) = camera_query.single().ok()?;
-    let world_position = camera
-        .viewport_to_world_2d(camera_transform, cursor)
-        .ok()?;
-
-    Some((
-        (world_position.x / GRID_CELL_SIZE + 0.5).floor() as isize,
-        (world_position.y / GRID_CELL_SIZE + 0.5).floor() as isize,
-    ))
-}
-
-fn set_cell(
-    cells: &mut Vec<(isize, isize)>,
-    cell: (isize, isize),
-    is_alive: bool,
-) -> bool {
-    let already_alive = cells.contains(&cell);
-    if is_alive == already_alive {
-        return false;
-    }
-
-    if is_alive {
-        cells.push(cell);
-    } else {
-        cells.retain(|&existing| existing != cell);
-    }
-    true
-}
-
-fn draw_cells(
-    cells: &mut Vec<(isize, isize)>,
-    paint: bool,
-    (mut x, mut y): (isize, isize),
-    (end_x, end_y): (isize, isize)
-) -> bool {
-
-    let dx = (end_x - x).abs();
-    let step_x = if x < end_x { 1 } else { -1 };
-    let dy = -(end_y - y).abs();
-    let step_y = if y < end_y { 1 } else { -1 };
-    let mut error = dx + dy;
-
-    let mut changed = false;
-
-    loop {
-        changed |= set_cell(cells, (x, y), paint);
-        if x == end_x && y == end_y {
-            break;
-        }
-
-        let doubled_error = 2 * error;
-        if doubled_error >= dy {
-            error += dy;
-            x += step_x;
-        }
-        if doubled_error <= dx {
-            error += dx;
-            y += step_y;
-        }
-    }
-
-    changed 
-}
-
