@@ -40,28 +40,43 @@ const GRID_CELL_SIZE: f32 = 32.0;
 
 pub fn run_app() {
     App::new()
-        .init_resource::<SimulationState>()
-        .init_resource::<GenerationTimer>()        
         .add_plugins((
             DefaultPlugins,
             Material2dPlugin::<CustomGridMaterial>::default(),
         ))
+        .init_resource::<WorldData>()
+        .init_state::<GameState>()
+        .init_resource::<GenerationTimer>()
         .add_systems(Startup, setup)
-        .add_systems(FixedUpdate, evaluate_hashlife_generation.run_if(simulation_is_running))
-        .add_systems(Update, (
-            process_draw_cells,
-            sync_hashlife_cells_mesh,
-            control_camera, 
-            toggle_pause.run_if(input_just_pressed(KeyCode::Space))
-        ))
+        .add_systems(
+            FixedUpdate,
+            evaluate_hashlife_generation.run_if(in_state(GameState::Simulation)),
+        )
+        .add_systems(
+            Update, 
+            (
+                process_draw_cells.run_if(in_state(GameState::Edit)),
+                sync_hashlife_cells_mesh,
+                control_camera, 
+                toggle_simulation.run_if(input_just_pressed(KeyCode::Space))
+            )
+        )
         .run();
 }
 
 
 #[derive(Resource, Default)]
-pub struct SimulationState {
+pub struct WorldData {
     pub life: Life,
     pub cells: Vec<(isize, isize)>,
+}
+
+#[derive(States)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+enum GameState {
+    #[default]
+    Edit,
+    Simulation,
 }
 
 #[derive(Resource)]
@@ -100,14 +115,11 @@ impl Material2d for CustomGridMaterial {
 
 fn setup(
     mut commands: Commands,
-    mut time: ResMut<Time<Virtual>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<CustomGridMaterial>>,
     mut color_materials: ResMut<Assets<ColorMaterial>>,
-    mut state: ResMut<SimulationState>,
+    mut world: ResMut<WorldData>,
 ) {
-    time.pause();
-    
     commands.spawn((Camera2d::default(), MainSimulationCamera));
 
     commands.spawn((
@@ -125,15 +137,15 @@ fn setup(
     // let rpimento = [(1,0), (2,0), (0,1), (1,1), (1,2)];
     // let rabbits = [(0, 1),(0, 0),(1, 0),(2, 0),(1, -1),(4, 1),(5, 1),(6, 1),(5, 0),];
     let glider = [(1,0), (2,0), (3,0), (3,1), (2,2)];
-    state.life = enliven(&glider);
-    state.cells = points(&state.life);
+    world.life = enliven(&glider);
+    world.cells = points(&world.life);
 
     let empty_mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
     let cells_mesh = Mesh2d(meshes.add(empty_mesh));
 
     meshes.get_mut(&cells_mesh.0)
           .map_or_default(|mesh| {
-              cells_to_mesh(&state.cells, mesh);
+              cells_to_mesh(&world.cells, mesh);
           });
 
     // 3. Spawn Unified Cell Render Canvas (Purely Component Driven)
@@ -149,26 +161,22 @@ fn setup(
 fn evaluate_hashlife_generation(
     time: Res<Time<Virtual>>,
     mut timer: ResMut<GenerationTimer>,
-    mut state: ResMut<SimulationState>,
+    mut world: ResMut<WorldData>,
 ) {
     if timer.0.tick(time.delta()).just_finished() {
-        state.life = run(0, &state.life);
-        state.cells.clear();
-        state.cells = points(&state.life);
-        state.as_mut();
+        world.life = run(0, &world.life);
+        world.cells.clear();
+        world.cells = points(&world.life);
+        world.as_mut();
     }
 }
 
-fn simulation_is_running(time: Res<Time<Virtual>>) -> bool {
-    !time.is_paused()
-}
-
 fn sync_hashlife_cells_mesh(
-    state: Res<SimulationState>,
+    world: Res<WorldData>,
     mesh_query: Query<&Mesh2d, With<CellsMeshMarker>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    if !state.is_changed() {
+    if !world.is_changed() {
         return;
     }
 
@@ -176,7 +184,7 @@ fn sync_hashlife_cells_mesh(
               .ok()
               .and_then(|mesh| meshes.get_mut(&mesh.0))
               .map_or_default(|mesh| {
-                  cells_to_mesh(&state.cells, mesh);
+                  cells_to_mesh(&world.cells, mesh);
               });
 }
 
@@ -206,12 +214,14 @@ fn control_camera(
     }
 }
 
-fn toggle_pause(mut time: ResMut<Time<Virtual>>) {
-    if time.is_paused() {
-        time.unpause();
-    } else {
-        time.pause();
-    }
+fn toggle_simulation(
+    state: Res<State<GameState>>,
+    mut next_state: ResMut<NextState<GameState>>,
+) {
+    next_state.set(match state.get() {
+        GameState::Edit => GameState::Simulation,
+        GameState::Simulation => GameState::Edit,
+    });
 }
 
 fn cells_to_mesh(cells: &Vec<(isize, isize)>,
@@ -254,7 +264,7 @@ fn process_draw_cells(
     windows: Query<&Window, With<PrimaryWindow>>,
     camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
-    mut state: ResMut<SimulationState>,
+    mut world: ResMut<WorldData>,
     mut last_stroke_cell: Local<Option<(bool, (isize, isize))>>,
 ) {
     let Some(cell) = grid_cell_at_cursor(&windows, &camera_query) else { return; };
@@ -277,8 +287,8 @@ fn process_draw_cells(
         }
     });
 
-    if draw_cells(&mut state.cells, paint, start, cell) {
-        state.life = enliven(&state.cells);
+    if draw_cells(&mut world.cells, paint, start, cell) {
+        world.life = enliven(&world.cells);
     }
     *last_stroke_cell = Some((paint, cell));
 }
