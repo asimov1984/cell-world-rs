@@ -13,32 +13,34 @@ pub(crate) fn process_draw_cells(
     mut world: ResMut<WorldData>,
     mut last_stroke_cell: Local<Option<(bool, (isize, isize))>>,
 ) {
-    let Some(cell) = grid_cell_at_cursor(&windows, &camera_query) else {
-        return;
-    };
-
     let paint = mouse_buttons
         .pressed(MouseButton::Left)
         .then_some(true)
         .or_else(|| mouse_buttons.pressed(MouseButton::Right).then_some(false));
 
-    let Some(paint) = paint else {
-        *last_stroke_cell = None;
-        return;
-    };
-
-    let start = last_stroke_cell.map_or(cell, |(last_paint, previous_cell)| {
-        if last_paint == paint {
-            previous_cell
-        } else {
-            cell
+    match paint {
+        None => {
+            last_stroke_cell.take();
         }
-    });
+        Some(paint) => {
+            if let Some(cell) = grid_cell_at_cursor(&windows, &camera_query) {
+                let start =
+                    last_stroke_cell.map_or(cell, |(last_paint, previous_cell)| {
+                        if last_paint == paint {
+                            previous_cell
+                        } else {
+                            cell
+                        }
+                    });
 
-    if draw_cells(&mut world.cells, paint, start, cell) {
-        world.life = enliven(&world.cells);
+                if draw_cells(&mut world.cells, paint, start, cell) {
+                    world.life = enliven(&world.cells);
+                }
+
+                *last_stroke_cell = Some((paint, cell));
+            }
+        }
     }
-    *last_stroke_cell = Some((paint, cell));
 }
 
 fn grid_cell_at_cursor(
