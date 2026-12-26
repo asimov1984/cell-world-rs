@@ -31,13 +31,36 @@ use bevy::{
         Material2dPlugin, 
         MeshMaterial2d
     },
+    window::PrimaryWindow,
 };
 
-use crate::drawer;
+use crate::{drawer, selector};
 
 use std::time::Duration;
 
 pub(crate) const GRID_CELL_SIZE: f32 = 32.0;
+
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EditMode {
+    #[default]
+    Drawing,
+    Selection,
+}
+
+pub(crate) fn grid_cell_at_cursor(
+    windows: &Query<&Window, With<PrimaryWindow>>,
+    camera_query: &Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
+) -> Option<(isize, isize)> {
+    let window = windows.single().ok()?;
+    let cursor = window.cursor_position()?;
+    let (camera, camera_transform) = camera_query.single().ok()?;
+    let world_position = camera.viewport_to_world_2d(camera_transform, cursor).ok()?;
+
+    Some((
+        (world_position.x / GRID_CELL_SIZE + 0.5).floor() as isize,
+        (world_position.y / GRID_CELL_SIZE + 0.5).floor() as isize,
+    ))
+}
 
 pub fn run_app() {
     App::new()
@@ -46,6 +69,8 @@ pub fn run_app() {
             Material2dPlugin::<CustomGridMaterial>::default(),
         ))
         .init_resource::<WorldData>()
+        .init_resource::<EditMode>()
+        .init_resource::<selector::SelectionState>()
         .init_state::<GameState>()
         .init_resource::<GenerationTimer>()
         .add_systems(Startup, setup)
@@ -56,13 +81,59 @@ pub fn run_app() {
         .add_systems(
             Update, 
             (
-                drawer::process_draw_cells.run_if(in_state(GameState::Edit)),
+                process_edit.run_if(in_state(GameState::Edit)),
                 sync_hashlife_cells_mesh,
                 control_camera, 
                 toggle_simulation.run_if(input_just_pressed(KeyCode::Space))
             )
         )
         .run();
+}
+
+fn process_edit(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut mode: ResMut<EditMode>,
+    mut selection: ResMut<selector::SelectionState>,
+    mut world: ResMut<WorldData>,
+    mut last_stroke_cell: Local<Option<(bool, (isize, isize))>>,
+    mut gizmos: Gizmos,
+) {
+    if keyboard.just_pressed(KeyCode::KeyS) {
+        *mode = EditMode::Selection;
+        last_stroke_cell.take();
+    } else if keyboard.just_pressed(KeyCode::KeyD) {
+        *mode = EditMode::Drawing;
+        selection.anchor = None;
+        selection.preview = None;
+    }
+
+    match *mode {
+        EditMode::Selection => {
+            selector::process_selection(
+                &windows,
+                &camera_query,
+                &mouse_buttons,
+                &mut selection,
+            );
+            last_stroke_cell.take();
+        }
+        EditMode::Drawing => {
+            selection.anchor = None;
+            selection.preview = None;
+            drawer::process_draw_cells(
+                &windows,
+                &camera_query,
+                &mouse_buttons,
+                &mut world,
+                &mut last_stroke_cell,
+            );
+        }
+    }
+
+    selector::draw_selection_gizmos(&selection, &mut gizmos);
 }
 
 
