@@ -79,60 +79,80 @@ pub fn run_app() {
             evaluate_hashlife_generation.run_if(in_state(GameState::Simulation)),
         )
         .add_systems(
-            Update, 
+            Update,
             (
-                process_edit.run_if(in_state(GameState::Edit)),
+                (
+                    handle_edit_keyboard,
+                    process_selection_edit.run_if(edit_mode_is_selection),
+                    process_drawing_edit.run_if(edit_mode_is_drawing),
+                    draw_selection_gizmos,
+                )
+                    .chain()
+                    .run_if(in_state(GameState::Edit)),
                 sync_hashlife_cells_mesh,
-                control_camera, 
+                control_camera,
                 toggle_simulation.run_if(input_just_pressed(KeyCode::Space))
             )
         )
         .run();
 }
 
-fn process_edit(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
+fn handle_edit_keyboard(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<EditMode>,
-    mut selection: ResMut<selector::SelectionState>,
-    mut world: ResMut<WorldData>,
-    mut last_stroke_cell: Local<Option<(bool, (isize, isize))>>,
-    mut gizmos: Gizmos,
 ) {
     if keyboard.just_pressed(KeyCode::KeyS) {
         *mode = EditMode::Selection;
-        last_stroke_cell.take();
     } else if keyboard.just_pressed(KeyCode::KeyD) {
         *mode = EditMode::Drawing;
-        selection.anchor = None;
-        selection.preview = None;
     }
+}
 
-    match *mode {
-        EditMode::Selection => {
-            selector::process_selection(
-                &windows,
-                &camera_query,
-                &mouse_buttons,
-                &mut selection,
-            );
-            last_stroke_cell.take();
-        }
-        EditMode::Drawing => {
-            selection.anchor = None;
-            selection.preview = None;
-            drawer::process_draw_cells(
-                &windows,
-                &camera_query,
-                &mouse_buttons,
-                &mut world,
-                &mut last_stroke_cell,
-            );
-        }
-    }
+fn edit_mode_is_selection(mode: Res<EditMode>) -> bool {
+    *mode == EditMode::Selection
+}
 
+fn edit_mode_is_drawing(mode: Res<EditMode>) -> bool {
+    *mode == EditMode::Drawing
+}
+
+fn process_selection_edit(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mut selection: ResMut<selector::SelectionState>,
+) {
+    selector::process_selection(
+        &windows,
+        &camera_query,
+        &mouse_buttons,
+        &mut selection,
+    );
+}
+
+fn process_drawing_edit(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mut selection: ResMut<selector::SelectionState>,
+    mut world: ResMut<WorldData>,
+    mut last_stroke_cell: Local<Option<(bool, (isize, isize))>>,
+) {
+    selection.anchor = None;
+    selection.preview = None;
+    drawer::process_draw_cells(
+        &windows,
+        &camera_query,
+        &mouse_buttons,
+        &mut world,
+        &mut last_stroke_cell,
+    );
+}
+
+fn draw_selection_gizmos(
+    selection: Res<selector::SelectionState>,
+    mut gizmos: Gizmos,
+) {
     selector::draw_selection_gizmos(&selection, &mut gizmos);
 }
 
