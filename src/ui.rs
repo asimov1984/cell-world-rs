@@ -100,11 +100,13 @@ pub fn run_app() {
 fn handle_edit_keyboard(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<EditMode>,
+    mut selection: ResMut<selector::SelectionState>,
 ) {
     if keyboard.just_pressed(KeyCode::KeyS) {
         *mode = EditMode::Selection;
     } else if keyboard.just_pressed(KeyCode::KeyD) {
         *mode = EditMode::Drawing;
+        selection.cancel();
     }
 }
 
@@ -120,13 +122,17 @@ fn process_selection_edit(
     windows: Query<&Window, With<PrimaryWindow>>,
     camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     mut selection: ResMut<selector::SelectionState>,
+    mut world: ResMut<WorldData>,
 ) {
     selector::process_selection(
         &windows,
         &camera_query,
         &mouse_buttons,
+        &keyboard,
         &mut selection,
+        &mut world,
     );
 }
 
@@ -138,8 +144,7 @@ fn process_drawing_edit(
     mut world: ResMut<WorldData>,
     mut last_stroke_cell: Local<Option<(bool, (isize, isize))>>,
 ) {
-    selection.anchor = None;
-    selection.preview = None;
+    selection.cancel();
     drawer::process_draw_cells(
         &windows,
         &camera_query,
@@ -342,7 +347,9 @@ fn control_camera(
 fn toggle_simulation(
     state: Res<State<GameState>>,
     mut next_state: ResMut<NextState<GameState>>,
+    mut selection: ResMut<selector::SelectionState>,
 ) {
+    selection.cancel();
     next_state.set(match state.get() {
         GameState::Edit => GameState::Simulation,
         GameState::Simulation => GameState::Edit,

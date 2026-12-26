@@ -1,4 +1,5 @@
-use crate::ui::{GRID_CELL_SIZE, MainSimulationCamera};
+use crate::cell_life::enliven;
+use crate::ui::{GRID_CELL_SIZE, MainSimulationCamera, WorldData};
 
 use bevy::{
     math::Isometry2d,
@@ -11,37 +12,81 @@ pub(crate) struct SelectionState {
     pub anchor: Option<(isize, isize)>,
     pub preview: Option<(isize, isize)>,
     pub selected: Vec<(isize, isize)>,
+    pub clipboard: Option<Clipboard>,
+    pub clipboard_cursor: Option<(isize, isize)>,
+}
+
+impl SelectionState {
+    pub(crate) fn cancel(&mut self) {
+        self.anchor = None;
+        self.preview = None;
+        self.selected.clear();
+        self.clipboard = None;
+        self.clipboard_cursor = None;
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Clipboard {
+    pub cells: Vec<(isize, isize)>,
+    pub cut: bool,
 }
 
 pub(crate) fn process_selection(
     windows: &Query<&Window, With<PrimaryWindow>>,
     camera_query: &Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
     mouse_buttons: &Res<ButtonInput<MouseButton>>,
+    keyboard: &Res<ButtonInput<KeyCode>>,
     selection: &mut SelectionState,
+    world: &mut WorldData,
 ) {
+    if keyboard.just_pressed(KeyCode::Escape) {
+        selection.clipboard = None;
+        selection.clipboard_cursor = None;
+        return;
+    }
+
     let Some(cell) = crate::ui::grid_cell_at_cursor(windows, camera_query) else {
         return;
     };
 
+    selection.clipboard_cursor = selection.clipboard.as_ref().map(|_| cell);
+
+    let control_pressed = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    if control_pressed && keyboard.just_pressed(KeyCode::KeyC) {
+        copy_selection(selection, world, false);
+        return;
+    }
+    if control_pressed && keyboard.just_pressed(KeyCode::KeyX) {
+        copy_selection(selection, world, true);
+        return;
+    }
+
+    if selection.clipboard.is_some() && mouse_buttons.just_pressed(MouseButton::Left) {
+        paste_clipboard(selection, world, cell);
+        return;
+    }
+
     if mouse_buttons.just_pressed(MouseButton::Left) {
         selection.anchor = Some(cell);
         selection.preview = Some(cell);
-        selection.selected = vec![cell];
+        selection.selected = living_cells_in_rectangle(world, cell, cell);
     } else if mouse_buttons.pressed(MouseButton::Left) {
         if let Some(anchor) = selection.anchor {
             selection.preview = Some(cell);
-            selection.selected = rectangle_cells(anchor, cell);
+            selection.selected = living_cells_in_rectangle(world, anchor, cell);
         }
     } else if mouse_buttons.just_released(MouseButton::Left) {
         if let (Some(anchor), Some(_)) = (selection.anchor, selection.preview) {
-            selection.selected = rectangle_cells(anchor, cell);
+            selection.selected = living_cells_in_rectangle(world, anchor, cell);
         }
         selection.anchor = None;
         selection.preview = None;
     }
 }
 
-fn rectangle_cells(
+fn living_cells_in_rectangle(
+    world: &WorldData,
     (start_x, start_y): (isize, isize),
     (end_x, end_y): (isize, isize),
 ) -> Vec<(isize, isize)> {
@@ -50,14 +95,71 @@ fn rectangle_cells(
     let min_y = start_y.min(end_y);
     let max_y = start_y.max(end_y);
 
-    let mut cells =
-        Vec::with_capacity((max_x - min_x + 1) as usize * (max_y - min_y + 1) as usize);
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            cells.push((x, y));
+    world
+        .cells
+        .iter()
+        .copied()
+        .filter(|&(x, y)| x >= min_x && x <= max_x && y >= min_y && y <= max_y)
+        .collect()
+}
+
+fn copy_selection(selection: &mut SelectionState, world: &mut WorldData, cut: bool) {
+    if selection.selected.is_empty() {
+        return;
+    }
+
+    let mut absolute_cells: Vec<(isize, isize)> = selection
+        .selected
+        .iter()
+        .filter(|cell| world.cells.contains(cell))
+        .copied()
+        .collect();
+    absolute_cells.sort();
+    absolute_cells.dedup();
+
+    if absolute_cells.is_empty() {
+        return;
+    }
+
+    let anchor = absolute_cells[0];
+    let mut cells: Vec<(isize, isize)> = absolute_cells
+        .iter()
+        .map(|&(x, y)| (x - anchor.0, y - anchor.1))
+        .collect();
+    cells.sort();
+
+    if cut {
+        for &(x, y) in &absolute_cells {
+            world.cells.retain(|&cell| cell != (x, y));
+        }
+        world.life = enliven(&world.cells);
+    }
+
+    selection.clipboard = Some(Clipboard { cells, cut });
+}
+
+fn paste_clipboard(selection: &mut SelectionState, world: &mut WorldData, cursor: (isize, isize)) {
+    let Some(clipboard) = selection.clipboard.as_ref() else {
+        return;
+    };
+
+    let pasted: Vec<(isize, isize)> = clipboard
+        .cells
+        .iter()
+        .map(|&(x, y)| (cursor.0 + x, cursor.1 + y))
+        .collect();
+
+    for cell in pasted {
+        if !world.cells.contains(&cell) {
+            world.cells.push(cell);
         }
     }
-    cells
+    world.life = enliven(&world.cells);
+
+    if clipboard.cut {
+        selection.clipboard = None;
+        selection.clipboard_cursor = None;
+    }
 }
 
 pub(crate) fn draw_selection_gizmos(
@@ -94,5 +196,21 @@ pub(crate) fn draw_selection_gizmos(
             size,
             Srgba::rgb(0.2, 0.9, 1.0).with_alpha(0.9),
         );
+    }
+
+    if let (Some(clipboard), Some((cursor_x, cursor_y))) =
+        (&selection.clipboard, selection.clipboard_cursor)
+    {
+        for &(x, y) in &clipboard.cells {
+            let center = Vec2::new(
+                (cursor_x + x) as f32 * GRID_CELL_SIZE,
+                (cursor_y + y) as f32 * GRID_CELL_SIZE,
+            );
+            gizmos.rect_2d(
+                Isometry2d::from_translation(center),
+                Vec2::splat(GRID_CELL_SIZE - 2.0),
+                Srgba::rgb(0.3, 1.0, 0.5).with_alpha(0.8),
+            );
+        }
     }
 }
