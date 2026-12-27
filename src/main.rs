@@ -1,5 +1,7 @@
 
 mod cell_life;
+mod drawer;
+mod selector;
 mod ui;
 
 
