@@ -46,13 +46,18 @@ pub(crate) fn process_selection(
         return;
     }
 
+    let control_pressed = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    if control_pressed && keyboard.just_pressed(KeyCode::KeyR) {
+        rotate_clipboard(selection);
+        return;
+    }
+
     let Some(cell) = crate::ui::grid_cell_at_cursor(windows, camera_query) else {
         return;
     };
 
     selection.clipboard_cursor = selection.clipboard.as_ref().map(|_| cell);
 
-    let control_pressed = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     if control_pressed && keyboard.just_pressed(KeyCode::KeyC) {
         copy_selection(selection, world, false);
         return;
@@ -136,6 +141,20 @@ fn copy_selection(selection: &mut SelectionState, world: &mut WorldData, cut: bo
     }
 
     selection.clipboard = Some(Clipboard { cells, cut });
+}
+
+fn rotate_clipboard(selection: &mut SelectionState) {
+    let Some(clipboard) = selection.clipboard.as_mut() else {
+        return;
+    };
+
+    // Rotate clockwise in grid coordinates (the y axis points up).
+    clipboard.cells.iter_mut().for_each(|cell| {
+        let (x, y) = *cell;
+        *cell = (y, -x);
+    });
+    clipboard.cells.sort();
+    clipboard.cells.dedup();
 }
 
 fn paste_clipboard(selection: &mut SelectionState, world: &mut WorldData, cursor: (isize, isize)) {
