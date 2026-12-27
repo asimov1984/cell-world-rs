@@ -3,7 +3,7 @@ use crate::ui::{GRID_CELL_SIZE, MainSimulationCamera, WorldData};
 
 use bevy::{
     math::Isometry2d,
-    prelude::*,
+    prelude::*, 
     window::PrimaryWindow,
 };
 
@@ -49,6 +49,11 @@ pub(crate) fn process_selection(
     let control_pressed = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     if control_pressed && keyboard.just_pressed(KeyCode::KeyR) {
         rotate_clipboard(selection);
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::Delete) {
+        delete_selection(selection, world);
         return;
     }
 
@@ -143,6 +148,21 @@ fn copy_selection(selection: &mut SelectionState, world: &mut WorldData, cut: bo
     selection.clipboard = Some(Clipboard { cells, cut });
 }
 
+fn delete_selection(selection: &mut SelectionState, world: &mut WorldData) {
+    if selection.selected.is_empty() {
+        return;
+    }
+
+    for cell in &selection.selected {
+        world.cells.retain(|&world_cell| world_cell != *cell);
+    }
+    world.life = enliven(&world.cells);
+
+    selection.anchor = None;
+    selection.preview = None;
+    selection.selected.clear();
+}
+
 fn rotate_clipboard(selection: &mut SelectionState) {
     let Some(clipboard) = selection.clipboard.as_mut() else {
         return;
@@ -181,10 +201,7 @@ fn paste_clipboard(selection: &mut SelectionState, world: &mut WorldData, cursor
     }
 }
 
-pub(crate) fn draw_selection_gizmos(
-    selection: &SelectionState,
-    gizmos: &mut Gizmos,
-) {
+pub(crate) fn draw_selection_gizmos(selection: &SelectionState, gizmos: &mut Gizmos) {
     for &(x, y) in &selection.selected {
         let center = Vec2::new(x as f32 * GRID_CELL_SIZE, y as f32 * GRID_CELL_SIZE);
         gizmos.rect_2d(
