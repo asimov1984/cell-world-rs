@@ -1,17 +1,15 @@
 use crate::cell_life::enliven;
 use crate::ui::{GRID_CELL_SIZE, MainSimulationCamera, WorldData};
 
-use bevy::{
-    math::Isometry2d,
-    prelude::*, 
-    window::PrimaryWindow,
-};
+use bevy::{math::Isometry2d, prelude::*, window::PrimaryWindow};
 
 #[derive(Resource, Default)]
 pub(crate) struct SelectionState {
     pub anchor: Option<(isize, isize)>,
     pub preview: Option<(isize, isize)>,
     pub selected: Vec<(isize, isize)>,
+    selection_base: Vec<(isize, isize)>,
+    stacking: bool,
     pub clipboard: Option<Clipboard>,
     pub clipboard_cursor: Option<(isize, isize)>,
 }
@@ -21,6 +19,8 @@ impl SelectionState {
         self.anchor = None;
         self.preview = None;
         self.selected.clear();
+        self.selection_base.clear();
+        self.stacking = false;
         self.clipboard = None;
         self.clipboard_cursor = None;
     }
@@ -72,7 +72,10 @@ pub(crate) fn process_selection(
         return;
     }
 
-    if selection.clipboard.is_some() && mouse_buttons.just_pressed(MouseButton::Left) {
+    if selection.clipboard.is_some()
+        && !control_pressed
+        && mouse_buttons.just_pressed(MouseButton::Left)
+    {
         paste_clipboard(selection, world, cell);
         return;
     }
@@ -80,19 +83,52 @@ pub(crate) fn process_selection(
     if mouse_buttons.just_pressed(MouseButton::Left) {
         selection.anchor = Some(cell);
         selection.preview = Some(cell);
-        selection.selected = living_cells_in_rectangle(world, cell, cell);
+        selection.stacking = control_pressed;
+        if selection.stacking {
+            selection.selection_base = selection.selected.clone();
+            selection.selected = union_cells(
+                selection.selection_base.clone(),
+                living_cells_in_rectangle(world, cell, cell),
+            );
+        } else {
+            selection.selection_base.clear();
+            selection.selected = living_cells_in_rectangle(world, cell, cell);
+        }
     } else if mouse_buttons.pressed(MouseButton::Left) {
         if let Some(anchor) = selection.anchor {
             selection.preview = Some(cell);
-            selection.selected = living_cells_in_rectangle(world, anchor, cell);
+            if selection.stacking {
+                selection.selected = union_cells(
+                    selection.selection_base.clone(),
+                    living_cells_in_rectangle(world, anchor, cell),
+                );
+            } else {
+                selection.selected = living_cells_in_rectangle(world, anchor, cell);
+            }
         }
     } else if mouse_buttons.just_released(MouseButton::Left) {
         if let (Some(anchor), Some(_)) = (selection.anchor, selection.preview) {
-            selection.selected = living_cells_in_rectangle(world, anchor, cell);
+            if selection.stacking {
+                selection.selected = union_cells(
+                    selection.selection_base.clone(),
+                    living_cells_in_rectangle(world, anchor, cell),
+                );
+            } else {
+                selection.selected = living_cells_in_rectangle(world, anchor, cell);
+            }
         }
         selection.anchor = None;
         selection.preview = None;
+        selection.selection_base.clear();
+        selection.stacking = false;
     }
+}
+
+fn union_cells(mut first: Vec<(isize, isize)>, second: Vec<(isize, isize)>) -> Vec<(isize, isize)> {
+    first.extend(second);
+    first.sort();
+    first.dedup();
+    first
 }
 
 fn living_cells_in_rectangle(
