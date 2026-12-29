@@ -13,6 +13,12 @@ use crate::{
         delete_is_requested,
         delete_selection,
         set_clipboard_cursor,
+        copy_is_requested,
+        process_copy,
+        cut_is_requested,
+        process_cut,
+        paste_is_requested,
+        process_paste
     }
 };
 
@@ -100,7 +106,13 @@ pub fn run_app() {
                         delete_selection.run_if(delete_is_requested),
                         (
                             set_clipboard_cursor,
+                            process_copy.run_if(copy_is_requested),
+                            process_cut.run_if(cut_is_requested),
+                            process_paste.run_if(paste_is_requested),
                             process_selection_edit
+                                .run_if(not(copy_is_requested))
+                                .run_if(not(cut_is_requested))
+                                .run_if(not(paste_is_requested))
                         )
                             .chain()
                             .run_if(not(cancel_is_requested))

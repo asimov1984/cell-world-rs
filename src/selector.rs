@@ -101,6 +101,70 @@ pub(crate) fn set_clipboard_cursor(
     selection.clipboard_cursor = selection.clipboard.as_ref().map(|_| cell);
 }
 
+
+pub(crate) fn copy_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>
+) -> bool {
+    keyboard.any_pressed([
+        KeyCode::ControlLeft, 
+        KeyCode::ControlRight
+    ]) && keyboard.just_pressed(KeyCode::KeyC)
+}
+
+
+pub(crate) fn process_copy(
+    mut selection: ResMut<SelectionState>, 
+    mut world: ResMut<WorldData>
+) {
+    copy_selection(&mut selection, &mut world, false);
+}
+
+
+pub(crate) fn cut_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>
+) -> bool {
+    keyboard.any_pressed([
+        KeyCode::ControlLeft, 
+        KeyCode::ControlRight
+    ]) && keyboard.just_pressed(KeyCode::KeyX)
+}
+
+
+pub(crate) fn process_cut(
+    mut selection: ResMut<SelectionState>, 
+    mut world: ResMut<WorldData>
+) {
+    copy_selection(&mut selection, &mut world, true);
+}
+
+pub(crate) fn paste_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    selection: Res<SelectionState>,
+) -> bool {
+    let control_pressed = keyboard.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+    ]);
+
+    selection.clipboard.is_some()
+        && !control_pressed
+        && mouse_buttons.just_pressed(MouseButton::Left)
+}
+
+pub(crate) fn process_paste(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
+    mut selection: ResMut<SelectionState>,
+    mut world: ResMut<WorldData>,
+) {
+    let Some(cell) = crate::ui::grid_cell_at_cursor(&windows, &camera_query) else {
+        return;
+    };
+
+    paste_clipboard(&mut selection, &mut world, cell);
+}
+
 pub(crate) fn process_selection(
     windows: &Query<&Window, With<PrimaryWindow>>,
     camera_query: &Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
@@ -114,23 +178,6 @@ pub(crate) fn process_selection(
     };
 
     let control_pressed = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-
-    if control_pressed && keyboard.just_pressed(KeyCode::KeyC) {
-        copy_selection(selection, world, false);
-        return;
-    }
-    if control_pressed && keyboard.just_pressed(KeyCode::KeyX) {
-        copy_selection(selection, world, true);
-        return;
-    }
-
-    if selection.clipboard.is_some()
-        && !control_pressed
-        && mouse_buttons.just_pressed(MouseButton::Left)
-    {
-        paste_clipboard(selection, world, cell);
-        return;
-    }
 
     if mouse_buttons.just_pressed(MouseButton::Left) {
         selection.anchor = Some(cell);
