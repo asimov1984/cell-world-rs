@@ -24,13 +24,11 @@ use crate::{
 
 use bevy::{
     prelude::*,
-    input::{
-        mouse::{
-            AccumulatedMouseScroll, 
-            MouseMotion
-        },
-        common_conditions::input_just_pressed
+    input::mouse::{
+        AccumulatedMouseScroll,
+        MouseMotion
     },
+    picking::hover::Hovered,
     reflect::TypePath,
     asset::AssetMut,
     shader::ShaderRef,
@@ -48,6 +46,8 @@ use bevy::{
         Material2dPlugin, 
         MeshMaterial2d
     },
+    ui::Pressed,
+    ui_widgets::Button as UiButton,
     window::PrimaryWindow,
 };
 
@@ -120,15 +120,19 @@ pub fn run_app() {
                             .run_if(not(delete_is_requested))
                     )
                         .chain()
+                        .run_if(not(pointer_over_play_pause))
                         .run_if(edit_mode_is_selection),
-                    process_drawing_edit.run_if(edit_mode_is_drawing),
+                    process_drawing_edit
+                        .run_if(not(pointer_over_play_pause))
+                        .run_if(edit_mode_is_drawing),
                     draw_selection_gizmos,
                 )
                     .chain()
                     .run_if(in_state(GameState::Edit)),
                 sync_hashlife_cells_mesh,
                 control_camera,
-                toggle_simulation.run_if(input_just_pressed(KeyCode::Space))
+                toggle_simulation.run_if(toggle_simulation_is_requested),
+                update_play_pause_button,
             )
         )
         .run();
@@ -257,6 +261,30 @@ fn setup(
     commands.spawn((Camera2d::default(), MainSimulationCamera));
 
     commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(12.0),
+            top: Val::Px(12.0),
+            width: Val::Px(96.0),
+            height: Val::Px(40.0),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border_radius: BorderRadius::all(Val::Px(6.0)),
+            ..default()
+        },
+        UiButton,
+        Hovered::default(),
+        BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.9)),
+        PlayPauseButton,
+    ))
+    .with_child((
+        Text::new("Play"),
+        TextFont::from_font_size(20.0),
+        TextColor(Color::WHITE),
+        PlayPauseLabel,
+    ));
+
+    commands.spawn((
         Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
         MeshMaterial2d(materials.add(CustomGridMaterial {
             grid_scale: GRID_CELL_SIZE,
@@ -381,6 +409,16 @@ fn control_camera(
     }
 }
 
+
+fn toggle_simulation_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    pressed: Query<(), (Changed<Pressed>, With<PlayPauseButton>)>,
+) -> bool {
+    keyboard.just_pressed(KeyCode::Space)
+        || pressed.single().is_ok()
+}
+
+
 fn toggle_simulation(
     state: Res<State<GameState>>,
     mut next_state: ResMut<NextState<GameState>>,
@@ -392,3 +430,32 @@ fn toggle_simulation(
         GameState::Simulation => GameState::Edit,
     });
 }
+
+fn update_play_pause_button(
+    state: Res<State<GameState>>,
+    mut label: Query<&mut Text, With<PlayPauseLabel>>,
+) {
+    if !state.is_changed() {
+        return;
+    }
+
+    let Ok(mut label) = label.single_mut() else {
+        return;
+    };
+    **label = match state.get() {
+        GameState::Edit => "Play".into(),
+        GameState::Simulation => "Pause".into(),
+    };
+}
+
+fn pointer_over_play_pause(
+    hovered: Query<&Hovered, With<PlayPauseButton>>,
+) -> bool {
+    hovered.single().is_ok_and(Hovered::get)
+}
+
+#[derive(Component)]
+struct PlayPauseButton;
+
+#[derive(Component)]
+struct PlayPauseLabel;
