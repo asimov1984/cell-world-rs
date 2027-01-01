@@ -47,7 +47,10 @@ use bevy::{
         MeshMaterial2d
     },
     ui::Pressed,
-    ui_widgets::Button as UiButton,
+    ui_widgets::{
+        Activate,
+        Button as UiButton
+    },
     window::PrimaryWindow,
 };
 
@@ -90,6 +93,7 @@ pub fn run_app() {
         .init_resource::<selector::SelectionState>()
         .init_state::<GameState>()
         .init_resource::<GenerationTimer>()
+        .init_resource::<EditButtonAnimation>()
         .add_systems(Startup, setup)
         .add_systems(
             FixedUpdate,
@@ -120,10 +124,10 @@ pub fn run_app() {
                             .run_if(not(delete_is_requested))
                     )
                         .chain()
-                        .run_if(not(pointer_over_play_pause))
+                        .run_if(not(pointer_over_ui_button))
                         .run_if(edit_mode_is_selection),
                     process_drawing_edit
-                        .run_if(not(pointer_over_play_pause))
+                        .run_if(not(pointer_over_ui_button))
                         .run_if(edit_mode_is_drawing),
                     draw_selection_gizmos,
                 )
@@ -133,6 +137,8 @@ pub fn run_app() {
                 control_camera,
                 toggle_simulation.run_if(toggle_simulation_is_requested),
                 update_play_pause_button,
+                update_edit_button_animation,
+                update_edit_button_highlight,
             )
         )
         .run();
@@ -283,6 +289,104 @@ fn setup(
         TextColor(Color::WHITE),
         PlayPauseLabel,
     ));
+
+    let drawer_entity = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(12.0),
+            top: Val::Px(60.0),
+            width: Val::Px(96.0),
+            height: Val::Px(40.0),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border_radius: BorderRadius::all(Val::Px(6.0)),
+            ..default()
+        },
+        UiTransform::from_translation(Val2::px(-120.0, 0.0)),
+        UiButton,
+        Hovered::default(),
+        BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.9)),
+        DrawerButton,
+    ))
+    .with_child((
+        Node {
+            width: Val::Px(24.0),
+            height: Val::Px(24.0),
+            ..default()
+        },
+        children![
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(10.0),
+                    top: Val::Px(2.0),
+                    width: Val::Px(4.0),
+                    height: Val::Px(18.0),
+                    border_radius: BorderRadius::all(Val::Px(2.0)),
+                    ..default()
+                },
+                UiTransform::from_rotation(Rot2::degrees(45.0)),
+                BackgroundColor(Color::WHITE),
+            ),
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(8.0),
+                    top: Val::Px(15.0),
+                    width: Val::Px(8.0),
+                    height: Val::Px(8.0),
+                    ..default()
+                },
+                UiTransform::from_rotation(Rot2::degrees(45.0)),
+                BackgroundColor(Color::WHITE),
+            ),
+        ],
+    ))
+    .id();
+
+    commands.entity(drawer_entity).observe(
+        |_: On<Activate>,
+         mut mode: ResMut<EditMode>,
+         mut selection: ResMut<selector::SelectionState>| {
+            *mode = EditMode::Drawing;
+            selection.cancel();
+        },
+    );
+
+    let selector_entity = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(12.0),
+            top: Val::Px(108.0),
+            width: Val::Px(96.0),
+            height: Val::Px(40.0),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border_radius: BorderRadius::all(Val::Px(6.0)),
+            ..default()
+        },
+        UiTransform::from_translation(Val2::px(-120.0, 0.0)),
+        UiButton,
+        Hovered::default(),
+        BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.9)),
+        SelectorButton,
+    ))
+    .with_child((
+        Node {
+            width: Val::Px(22.0),
+            height: Val::Px(16.0),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BorderColor::all(Color::WHITE),
+    ))
+    .id();
+
+    commands.entity(selector_entity).observe(
+        |_: On<Activate>, mut mode: ResMut<EditMode>| {
+            *mode = EditMode::Selection;
+        },
+    );
 
     commands.spawn((
         Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
@@ -448,10 +552,68 @@ fn update_play_pause_button(
     };
 }
 
-fn pointer_over_play_pause(
-    hovered: Query<&Hovered, With<PlayPauseButton>>,
+fn pointer_over_ui_button(
+    hovered: Query<
+        &Hovered,
+        Or<(With<PlayPauseButton>, With<DrawerButton>, With<SelectorButton>)>,
+    >,
 ) -> bool {
-    hovered.single().is_ok_and(Hovered::get)
+    hovered.iter().any(Hovered::get)
+}
+
+#[derive(Resource)]
+struct EditButtonAnimation {
+    target_x: f32,
+    current_x: f32,
+}
+
+impl Default for EditButtonAnimation {
+    fn default() -> Self {
+        Self {
+            target_x: -120.0,
+            current_x: -120.0,
+        }
+    }
+}
+
+fn update_edit_button_animation(
+    state: Res<State<GameState>>,
+    time: Res<Time>,
+    mut animation: ResMut<EditButtonAnimation>,
+    mut buttons: Query<
+        &mut UiTransform,
+        Or<(With<DrawerButton>, With<SelectorButton>)>,
+    >,
+) {
+    animation.target_x = match state.get() {
+        GameState::Edit => 0.0,
+        GameState::Simulation => -120.0,
+    };
+
+    let factor = 1.0 - (-12.0 * time.delta_secs()).exp();
+    animation.current_x +=
+        (animation.target_x - animation.current_x) * factor;
+    for mut transform in &mut buttons {
+        transform.translation.x = Val::Px(animation.current_x);
+    }
+}
+
+fn update_edit_button_highlight(
+    mode: Res<EditMode>,
+    mut buttons: Query<
+        (&mut BackgroundColor, Has<DrawerButton>, Has<SelectorButton>),
+        Or<(With<DrawerButton>, With<SelectorButton>)>,
+    >,
+) {
+    for (mut background, is_drawer, is_selector) in &mut buttons {
+        let selected = (is_drawer && *mode == EditMode::Drawing)
+            || (is_selector && *mode == EditMode::Selection);
+        background.0 = if selected {
+            Color::srgba(0.15, 0.25, 0.15, 0.95)
+        } else {
+            Color::srgba(0.1, 0.1, 0.1, 0.9)
+        };
+    }
 }
 
 #[derive(Component)]
@@ -459,3 +621,9 @@ struct PlayPauseButton;
 
 #[derive(Component)]
 struct PlayPauseLabel;
+
+#[derive(Component)]
+struct DrawerButton;
+
+#[derive(Component)]
+struct SelectorButton;
