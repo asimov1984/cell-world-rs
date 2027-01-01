@@ -32,6 +32,139 @@ pub(crate) struct Clipboard {
     pub cut: bool,
 }
 
+
+pub(crate) fn cancel_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>
+) -> bool {
+    keyboard.just_pressed(KeyCode::Escape)
+}
+
+
+pub(crate) fn cancel_selection(
+    mut selection: ResMut<SelectionState>
+) {
+    selection.clipboard = None;
+    selection.clipboard_cursor = None;
+}
+
+
+pub(crate) fn rotate_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>
+) -> bool {
+    keyboard.any_pressed([
+        KeyCode::ControlLeft, 
+        KeyCode::ControlRight
+    ]) && keyboard.just_pressed(KeyCode::KeyR)
+}
+
+
+pub(crate) fn rotate_selection(
+    mut selection: ResMut<SelectionState>
+) {
+    rotate_clipboard(&mut selection);
+}
+
+pub(crate) fn delete_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>
+) -> bool {
+    keyboard.just_pressed(KeyCode::Delete)
+}
+
+pub(crate) fn delete_selection(
+    mut selection: ResMut<SelectionState>, 
+    mut world: ResMut<WorldData>
+) {
+    if selection.selected.is_empty() {
+        return;
+    }
+
+    for cell in &selection.selected {
+        world.cells.retain(|&world_cell| world_cell != *cell);
+    }
+    world.life = enliven(&world.cells);
+
+    selection.anchor = None;
+    selection.preview = None;
+    selection.selected.clear();
+}
+
+
+pub(crate) fn set_clipboard_cursor(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
+    mut selection: ResMut<SelectionState>, 
+) {
+    let Some(cell) = crate::ui::grid_cell_at_cursor(&windows, &camera_query) else {
+        return;
+    };
+
+    selection.clipboard_cursor = selection.clipboard.as_ref().map(|_| cell);
+}
+
+
+pub(crate) fn copy_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>
+) -> bool {
+    keyboard.any_pressed([
+        KeyCode::ControlLeft, 
+        KeyCode::ControlRight
+    ]) && keyboard.just_pressed(KeyCode::KeyC)
+}
+
+
+pub(crate) fn process_copy(
+    mut selection: ResMut<SelectionState>, 
+    mut world: ResMut<WorldData>
+) {
+    copy_selection(&mut selection, &mut world, false);
+}
+
+
+pub(crate) fn cut_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>
+) -> bool {
+    keyboard.any_pressed([
+        KeyCode::ControlLeft, 
+        KeyCode::ControlRight
+    ]) && keyboard.just_pressed(KeyCode::KeyX)
+}
+
+
+pub(crate) fn process_cut(
+    mut selection: ResMut<SelectionState>, 
+    mut world: ResMut<WorldData>
+) {
+    copy_selection(&mut selection, &mut world, true);
+}
+
+pub(crate) fn paste_is_requested(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    selection: Res<SelectionState>,
+) -> bool {
+    let control_pressed = keyboard.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+    ]);
+
+    selection.clipboard.is_some()
+        && !control_pressed
+        && mouse_buttons.just_pressed(MouseButton::Left)
+}
+
+pub(crate) fn process_paste(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
+    mut selection: ResMut<SelectionState>,
+    mut world: ResMut<WorldData>,
+) {
+    let Some(cell) = crate::ui::grid_cell_at_cursor(&windows, &camera_query) else {
+        return;
+    };
+
+    paste_clipboard(&mut selection, &mut world, cell);
+}
+
 pub(crate) fn process_selection(
     windows: &Query<&Window, With<PrimaryWindow>>,
     camera_query: &Query<(&Camera, &GlobalTransform), With<MainSimulationCamera>>,
@@ -40,45 +173,11 @@ pub(crate) fn process_selection(
     selection: &mut SelectionState,
     world: &mut WorldData,
 ) {
-    if keyboard.just_pressed(KeyCode::Escape) {
-        selection.clipboard = None;
-        selection.clipboard_cursor = None;
-        return;
-    }
-
-    let control_pressed = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    if control_pressed && keyboard.just_pressed(KeyCode::KeyR) {
-        rotate_clipboard(selection);
-        return;
-    }
-
-    if keyboard.just_pressed(KeyCode::Delete) {
-        delete_selection(selection, world);
-        return;
-    }
-
-    let Some(cell) = crate::ui::grid_cell_at_cursor(windows, camera_query) else {
+    let Some(cell) = crate::ui::grid_cell_at_cursor(&windows, &camera_query) else {
         return;
     };
 
-    selection.clipboard_cursor = selection.clipboard.as_ref().map(|_| cell);
-
-    if control_pressed && keyboard.just_pressed(KeyCode::KeyC) {
-        copy_selection(selection, world, false);
-        return;
-    }
-    if control_pressed && keyboard.just_pressed(KeyCode::KeyX) {
-        copy_selection(selection, world, true);
-        return;
-    }
-
-    if selection.clipboard.is_some()
-        && !control_pressed
-        && mouse_buttons.just_pressed(MouseButton::Left)
-    {
-        paste_clipboard(selection, world, cell);
-        return;
-    }
+    let control_pressed = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
 
     if mouse_buttons.just_pressed(MouseButton::Left) {
         selection.anchor = Some(cell);
@@ -184,20 +283,6 @@ fn copy_selection(selection: &mut SelectionState, world: &mut WorldData, cut: bo
     selection.clipboard = Some(Clipboard { cells, cut });
 }
 
-fn delete_selection(selection: &mut SelectionState, world: &mut WorldData) {
-    if selection.selected.is_empty() {
-        return;
-    }
-
-    for cell in &selection.selected {
-        world.cells.retain(|&world_cell| world_cell != *cell);
-    }
-    world.life = enliven(&world.cells);
-
-    selection.anchor = None;
-    selection.preview = None;
-    selection.selected.clear();
-}
 
 fn rotate_clipboard(selection: &mut SelectionState) {
     let Some(clipboard) = selection.clipboard.as_mut() else {

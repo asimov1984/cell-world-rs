@@ -1,8 +1,25 @@
-use crate::cell_life::{
-    Life,
-    enliven,
-    points,
-    run
+use crate::{
+    cell_life::{
+        Life,
+        enliven,
+        points,
+        run
+    }, 
+    selector::{
+        cancel_is_requested,
+        cancel_selection,
+        rotate_is_requested,
+        rotate_selection,
+        delete_is_requested,
+        delete_selection,
+        set_clipboard_cursor,
+        copy_is_requested,
+        process_copy,
+        cut_is_requested,
+        process_cut,
+        paste_is_requested,
+        process_paste
+    }
 };
 
 use bevy::{
@@ -83,7 +100,27 @@ pub fn run_app() {
             (
                 (
                     handle_edit_keyboard,
-                    process_selection_edit.run_if(edit_mode_is_selection),
+                    (
+                        cancel_selection.run_if(cancel_is_requested),
+                        rotate_selection.run_if(rotate_is_requested),
+                        delete_selection.run_if(delete_is_requested),
+                        (
+                            set_clipboard_cursor,
+                            process_copy.run_if(copy_is_requested),
+                            process_cut.run_if(cut_is_requested),
+                            process_paste.run_if(paste_is_requested),
+                            process_selection_edit
+                                .run_if(not(copy_is_requested))
+                                .run_if(not(cut_is_requested))
+                                .run_if(not(paste_is_requested))
+                        )
+                            .chain()
+                            .run_if(not(cancel_is_requested))
+                            .run_if(not(rotate_is_requested))
+                            .run_if(not(delete_is_requested))
+                    )
+                        .chain()
+                        .run_if(edit_mode_is_selection),
                     process_drawing_edit.run_if(edit_mode_is_drawing),
                     draw_selection_gizmos,
                 )
